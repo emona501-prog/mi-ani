@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">מי אני?</string>
+    <string name="title_activity_main">מי אני?</string>
+    <string name="package_name">com.chaiapps.miani</string>
+    <string name="custom_url_scheme">com.chaiapps.miani</string>
+</resources>
