@@ -83,10 +83,7 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 @keyframes yes{0%{transform:scale(.7)}50%{transform:scale(1.18)}}
 @keyframes no{20%,60%{transform:translateX(-12px)}40%,80%{transform:translateX(12px)}}
 @keyframes spin{50%{transform:scale(.92);opacity:.7}}
-#mute{position:absolute;top:4px;inset-inline-end:0;display:none;align-items:center;gap:7px;height:44px;padding:0 14px;border-radius:22px;background:var(--bg2);font-size:14px;font-weight:500}
-#mute svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
-#mute .x{display:none}
-#mute.on{background:var(--no);color:#3d0a05;font-weight:700}#mute.on .x{display:inline}
+#mic .x{display:none}#mic.off .x{display:inline}#mic.off{color:var(--no)}
 #msg{text-align:center;min-height:46px;margin:2px 0 6px;font-size:15px;color:var(--dim)}
 #msg b{color:var(--ink)}
 #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:2px;overscroll-behavior:contain}
@@ -182,13 +179,13 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 <section class="scr" id="s-game">
   <div class="top"><button class="ic back" aria-label="חזרה"></button><h2 id="gtitle"></h2>
     <div class="chips"><div class="chip" id="cq"><b>20</b><span>שאלות</span></div><div class="chip" id="cg"><b>3</b><span>ניחושים</span></div></div></div>
-  <div id="stage"><div id="orb">?</div><button id="mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="x" d="M4 3l16 18"/></svg><span>השתק</span></button></div>
+  <div id="stage"><div id="orb">?</div></div>
   <div id="msg"></div>
   <div id="log"><div id="empty">שאלו שאלה של כן או לא, למשל: «היא חיה בים?» או «היא עושה מוּ?» · כשיש לכם ניחוש, כתבו רק את שם החיה</div></div>
   <div id="bar">
     <button class="ic" id="hintb" aria-label="רמז"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/></svg></button>
     <input id="q" type="text" autocomplete="off" enterkeyhint="send" placeholder="שאלה או ניחוש…">
-    <button class="ic" id="mic" aria-label="דיבור"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button class="ic" id="mic" aria-label="דיבור"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="x" d="M4 3l16 18"/></svg></button>
     <button class="ic" id="send" aria-label="שליחה"><svg viewBox="0 0 24 24"><path d="M20 12H5M11 6l-6 6 6 6"/></svg></button>
   </div>
 </section>
@@ -332,11 +329,10 @@ function listen(){if(voiceDead||muted||listening||busy||!g||g.over||scr!=='s-gam
       if(loop&&!busy&&g&&!g.over){calm=true;if(Date.now()-idleFrom<MAXIDLE)lt=setTimeout(listen,300);else{stopListen(true);say('הפסקתי להקשיב. לחצו על המיקרופון כדי להמשיך')}}micUI()};
     listening=true;micUI();me.start()}catch(e){listening=false;micUI()}}
 function stopListen(off){if(off)loop=false;clearTimeout(lt);const r=rec;rec=null;try{r&&r.abort();if(KS)KS.cancel().catch(()=>{})}catch(e){}listening=false;micUI()}
-function setMute(on){muted=on;if(on){stopListen(true);hush();$('q').value='';say('<b>המיקרופון מושתק.</b> דברו חופשי, המשחק לא שומע')}else{want=true;say('מקשיב שוב');resume()}micUI()}
+function setMute(on){muted=on;if(on){stopListen(true);hush();$('q').value='';say('<b>המיקרופון מושתק.</b> דברו חופשי, ולחצו שוב כדי להמשיך')}else{want=true;say('מקשיב שוב');resume()}micUI()}
 function resume(){if(!want||muted||voiceDead||!g||g.over||scr!=='s-game'||busy)return;loop=true;calm=false;idleFrom=Date.now();listen()}
-$('mute').onclick=()=>{audio();click();setMute(!muted)};
-function micUI(){$('mute').style.display=!voiceDead&&(want||muted)?'flex':'none';$('mute').classList.toggle('on',muted);$('mute').setAttribute('aria-pressed',muted);$('mute').lastChild.textContent=muted?'מושתק':'השתק';$('mic').classList.toggle('on',listening);$('mic').style.transform='';$('q').placeholder=listening?'מקשיב… שאלו בקול':'שאלה או ניחוש…';$('mic').style.display=voiceDead?'none':''}
-$('mic').onclick=()=>{audio();if(muted)return setMute(false);if(listening||loop){want=false;stopListen(true)}else{hush();want=true;resume()}};
+function micUI(){$('mic').classList.toggle('off',muted);$('mic').classList.toggle('on',listening);$('mic').style.transform='';$('q').placeholder=listening?'מקשיב… שאלו בקול':'שאלה או ניחוש…';$('mic').style.display=voiceDead?'none':''}
+$('mic').onclick=()=>{audio();if(muted)return setMute(false);if(want&&loop)return setMute(true);hush();want=true;resume()};
 
 /* ---------- מוח מורחב (Claude) ---------- */
 let sampleP=null,sampleFn=null;
