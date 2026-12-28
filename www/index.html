@@ -83,6 +83,10 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 @keyframes yes{0%{transform:scale(.7)}50%{transform:scale(1.18)}}
 @keyframes no{20%,60%{transform:translateX(-12px)}40%,80%{transform:translateX(12px)}}
 @keyframes spin{50%{transform:scale(.92);opacity:.7}}
+#mute{position:absolute;top:4px;inset-inline-end:0;display:none;align-items:center;gap:7px;height:44px;padding:0 14px;border-radius:22px;background:var(--bg2);font-size:14px;font-weight:500}
+#mute svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#mute .x{display:none}
+#mute.on{background:var(--no);color:#3d0a05;font-weight:700}#mute.on .x{display:inline}
 #msg{text-align:center;min-height:46px;margin:2px 0 6px;font-size:15px;color:var(--dim)}
 #msg b{color:var(--ink)}
 #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:2px;overscroll-behavior:contain}
@@ -178,7 +182,7 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 <section class="scr" id="s-game">
   <div class="top"><button class="ic back" aria-label="חזרה"></button><h2 id="gtitle"></h2>
     <div class="chips"><div class="chip" id="cq"><b>20</b><span>שאלות</span></div><div class="chip" id="cg"><b>3</b><span>ניחושים</span></div></div></div>
-  <div id="stage"><div id="orb">?</div></div>
+  <div id="stage"><div id="orb">?</div><button id="mute" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="x" d="M4 3l16 18"/></svg><span>השתק</span></button></div>
   <div id="msg"></div>
   <div id="log"><div id="empty">שאלו שאלה של כן או לא, למשל: «היא חיה בים?» או «היא עושה מוּ?» · כשיש לכם ניחוש, כתבו רק את שם החיה</div></div>
   <div id="bar">
@@ -251,14 +255,14 @@ function show(id){document.querySelectorAll('.scr').forEach(s=>s.classList.toggl
 const modal=(id,on)=>$(id).classList.toggle('on',on);
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>goBack());
 document.querySelectorAll('.modal').forEach(m=>m.addEventListener('click',e=>{if(e.target===m)goBack()}));
-function goBack(){const m=document.querySelector('.modal.on');if(m){m.classList.remove('on');if(m.id==='m-hint')closeHint();return true}
+function goBack(){const m=document.querySelector('.modal.on');if(m){m.classList.remove('on');if(m.id==='m-hint')closeHint();if(m.id==='m-quit')resume();return true}
   if(scr==='s-cat')show('s-home');else if(scr==='s-setup')show('s-cat');
   else if(scr==='s-count'){clearCount();show('s-setup')}
   else if(scr==='s-game')(g&&!g.over&&g.hist.length?(stopListen(true),modal('m-quit',true)):show('s-setup'));
   else if(scr==='s-end')show('s-setup');else return false;return true}
 document.addEventListener('click',e=>{if(e.target.closest('.back')){click();goBack()}});
 if(NAPP)NAPP.addListener('backButton',()=>{if(!goBack())NAPP.exitApp()});
-document.addEventListener('visibilitychange',()=>{if(document.hidden){stopListen(true);hush()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){stopListen(true);hush()}else resume()});
 $('quit').onclick=()=>{modal('m-quit',false);show('s-setup')};
 
 /* ---------- צלילים ---------- */
@@ -297,7 +301,7 @@ class NativeSR{constructor(){this.sid=-2;this.ended=false}
   abort(){const was=NCUR===this;this.ended=true;if(was){NCUR=null;KS.cancel().catch(()=>{})}}
   _end(){if(this.ended)return;this.ended=true;if(NCUR===this)NCUR=null;this.onend&&this.onend()}}
 const SR=KS?NativeSR:(window.SpeechRecognition||window.webkitSpeechRecognition);
-let rec=null,listening=false,loop=false,voiceDead=!SR,idleFrom=0,sayTok=0,lt=0,lastSaid='';
+let rec=null,listening=false,loop=false,voiceDead=!SR,idleFrom=0,sayTok=0,lt=0,lastSaid='',want=false,muted=false;
 function hush(){sayTok++;try{NTTS?NTTS.stop().catch(()=>{}):window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
 function speak(txt,cb,delay=0){const tok=++sayTok;lastSaid=G.norm(txt||'');let done=false;const fin=()=>{if(!done){done=true;if(tok===sayTok&&cb)cb()}};
   if(!S.speak||!txt||(!NTTS&&!window.speechSynthesis))return void setTimeout(fin,delay+250);
@@ -311,7 +315,7 @@ const echo=t=>/^(?:כנ|לא|אה|אמ|המ|נו|אוקי|טוב)$/.test(t)||t==
 /* שנייה של שקט אחרי שנשמעו מילים: השאלה נשלחת לבד, בלי לחכות למנוע ובלי ללחוץ */
 const QUIET=1000,QUIETPART=2500,PARTIAL=new RegExp('^(?:(?:'+G.norm('האם,היא,הוא,זה,זאת,זו,אז,אולי,יש,לה,לו,אין,לא,חיה,חי,יותר,עושה,אומרת,אפשר,של,עם,את,תן,לי').split(' ').join('|')+')(?: |$))+$');
 function clear1(t){const r=G.ask(T(),t);return r.type==='answer'||r.type==='kin'||(r.type==='guess'&&r.correct)}
-function listen(){if(voiceDead||listening||busy||!g||g.over||scr!=='s-game'||$('m-quit').classList.contains('on'))return;
+function listen(){if(voiceDead||muted||listening||busy||!g||g.over||scr!=='s-game'||$('m-quit').classList.contains('on'))return;
   clearTimeout(lt);const me=rec=new SR();let got=false,heard='',tm=0;
   const send=alts=>{if(got||rec!==me)return;got=true;clearTimeout(tm);$('q').value='';submit(alts,true)};
   const arm=(ms,f)=>{clearTimeout(tm);tm=setTimeout(f,ms)};
@@ -328,8 +332,11 @@ function listen(){if(voiceDead||listening||busy||!g||g.over||scr!=='s-game'||$('
       if(loop&&!busy&&g&&!g.over){calm=true;if(Date.now()-idleFrom<MAXIDLE)lt=setTimeout(listen,300);else{stopListen(true);say('הפסקתי להקשיב. לחצו על המיקרופון כדי להמשיך')}}micUI()};
     listening=true;micUI();me.start()}catch(e){listening=false;micUI()}}
 function stopListen(off){if(off)loop=false;clearTimeout(lt);const r=rec;rec=null;try{r&&r.abort();if(KS)KS.cancel().catch(()=>{})}catch(e){}listening=false;micUI()}
-function micUI(){$('mic').classList.toggle('on',listening);$('mic').style.transform='';$('q').placeholder=listening?'מקשיב… שאלו בקול':'שאלה או ניחוש…';$('mic').style.display=voiceDead?'none':''}
-$('mic').onclick=()=>{audio();if(listening||loop){stopListen(true)}else{hush();loop=true;calm=false;idleFrom=Date.now();listen()}};
+function setMute(on){muted=on;if(on){stopListen(true);hush();$('q').value='';say('<b>המיקרופון מושתק.</b> דברו חופשי, המשחק לא שומע')}else{want=true;say('מקשיב שוב');resume()}micUI()}
+function resume(){if(!want||muted||voiceDead||!g||g.over||scr!=='s-game'||busy)return;loop=true;calm=false;idleFrom=Date.now();listen()}
+$('mute').onclick=()=>{audio();click();setMute(!muted)};
+function micUI(){$('mute').style.display=!voiceDead&&(want||muted)?'flex':'none';$('mute').classList.toggle('on',muted);$('mute').setAttribute('aria-pressed',muted);$('mute').lastChild.textContent=muted?'מושתק':'השתק';$('mic').classList.toggle('on',listening);$('mic').style.transform='';$('q').placeholder=listening?'מקשיב… שאלו בקול':'שאלה או ניחוש…';$('mic').style.display=voiceDead?'none':''}
+$('mic').onclick=()=>{audio();if(muted)return setMute(false);if(listening||loop){want=false;stopListen(true)}else{hush();want=true;resume()}};
 
 /* ---------- מוח מורחב (Claude) ---------- */
 let sampleP=null,sampleFn=null;
@@ -389,7 +396,7 @@ $('go').onclick=()=>{audio();const pool=G.pool(S.level).filter(a=>!ST.recent.inc
 const T=()=>G.BY[g.id];
 function startGame(){$('gtitle').textContent='חיות · '+LV[S.level-1][0];$('log').innerHTML='';$('log').append(emptyEl);emptyEl.style.display='';
   orb('?');say('חשבתי על חיה. <b>מי אני?</b>');counters();show('s-game');micUI();busy=false;
-  if(S.mode==='voice'&&!voiceDead){loop=true;calm=false;idleFrom=Date.now();speak('חשבתי על חיה. מי אני?',()=>{if(loop)listen()})}else setTimeout(()=>$('q').focus(),50)}
+  muted=false;want=S.mode==='voice'&&!voiceDead;micUI();if(want){loop=true;calm=false;idleFrom=Date.now();speak('חשבתי על חיה. מי אני?',()=>{if(loop)listen()})}else setTimeout(()=>$('q').focus(),50)}
 const emptyEl=$('empty');
 function counters(b){$('cq').firstChild.textContent=g.q;$('cg').firstChild.textContent=g.gu;$('cq').classList.toggle('low',g.q<=3);$('cg').classList.toggle('low',g.gu<=1);
   if(b){const el=$(b);el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump')}
@@ -401,7 +408,7 @@ function addRow(cls,q,a,note){emptyEl.style.display='none';const r=document.crea
   if(a){const e=document.createElement('em');e.textContent=a;r.append(e)}$('log').prepend(r);g.hist.push([cls,q,a,note||''])}
 /* נשמע משהו שאינו שאלה: בלי קול ובלי צליל, ממשיכים להמתין */
 function ignore(){busy=false;calm=true;clearTimeout(lt);if(loop)lt=setTimeout(listen,250)}
-function after(txt){busy=false;calm=false;idleFrom=Date.now();if(g.over)return;speak(txt,()=>{if(loop)lt=setTimeout(listen,250)},450)}
+function after(txt){busy=false;calm=false;idleFrom=Date.now();if(g.over)return;speak(txt,()=>{if(want&&!muted)lt=setTimeout(resume,250)},450)}
 
 const HINTASK=/^(?:(?:אני )?(?:רוצה|צריכ|צריכה|מבקש|מבקשת|אפשר|תנ|תני|תנו)(?: לי)? )?(?:לקבל )?(?:עוד )?רמז(?: בבקשה)?(?: (.*))?$/;
 /* בוחר את הפירוש הטוב ביותר מתוך מה שהמיקרופון שמע */
@@ -433,7 +440,7 @@ async function submit(alts,spoken){if(busy||!g||g.over)return;alts=alts.map(s=>s
   if(!miss.includes(text)){miss=miss.concat(text).slice(-80);LS.set('mi-ani-miss',miss)}after('לא הבנתי')}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function sendTyped(){const v=$('q').value;if(!v.trim())return;$('q').value='';audio();submit([v])}
-$('send').onclick=sendTyped;$('q').addEventListener('input',()=>{if(listening||loop)stopListen(true)});$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendTyped()}});
+$('send').onclick=sendTyped;$('q').addEventListener('input',()=>{if(listening||loop){stopListen(true)}});$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendTyped()}});
 
 /* רמז */
 const hintLv=()=>S.hint||S.level;
