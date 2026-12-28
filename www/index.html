@@ -288,30 +288,32 @@ function bindN(){if(NBOUND)return;NBOUND=true;const on=(n,f)=>KS.addListener(n,e
 class NativeSR{constructor(){this.sid=-2;this.ended=false}
   async start(){NCUR=this;bindN();try{const p=await KS.ensurePermission();if(NCUR!==this)return;
       if(!p||!p.granted){this.onerror&&this.onerror({error:'not-allowed'});return this._end()}
-      const r=await KS.start({language:this.lang,maxResults:this.maxAlternatives,silenceMs:1000,hints:HINTS,engine:'google'});this.sid=r&&r.sid;
+      const r=await KS.start({language:this.lang,maxResults:this.maxAlternatives,silenceMs:1000,quiet:!!this.quiet,engine:'google'});this.sid=r&&r.sid;
       if(NCUR!==this)KS.cancel().catch(()=>{})}catch(e){this.onerror&&this.onerror({error:'aborted'});this._end()}}
   stop(){KS.stop().catch(()=>{})}
   abort(){const was=NCUR===this;this.ended=true;if(was){NCUR=null;KS.cancel().catch(()=>{})}}
   _end(){if(this.ended)return;this.ended=true;if(NCUR===this)NCUR=null;this.onend&&this.onend()}}
-const HINTS=G.ANIMALS.filter(a=>a.lv<3).map(a=>a.n).concat('רמז,ניחוש,שאלות,טורפת,כשרה,טהורה,יונק,זוחל,חרק,עוף,מסוכנת,כנפיים,זנב,פרווה,קשקשים,סנפירים,קרניים,ביצים,עושה מו,עושה הב הב,עושה מיאו'.split(','));
 const SR=KS?NativeSR:(window.SpeechRecognition||window.webkitSpeechRecognition);
-let rec=null,listening=false,loop=false,voiceDead=!SR,empties=0,sayTok=0,lt=0;
+let rec=null,listening=false,loop=false,voiceDead=!SR,idleFrom=0,sayTok=0,lt=0,lastSaid='';
 function hush(){sayTok++;try{NTTS?NTTS.stop().catch(()=>{}):window.speechSynthesis&&speechSynthesis.cancel()}catch(e){}}
-function speak(txt,cb,delay=0){const tok=++sayTok;let done=false;const fin=()=>{if(!done){done=true;if(tok===sayTok&&cb)cb()}};
+function speak(txt,cb,delay=0){const tok=++sayTok;lastSaid=G.norm(txt||'');let done=false;const fin=()=>{if(!done){done=true;if(tok===sayTok&&cb)cb()}};
   if(!S.speak||!txt||(!NTTS&&!window.speechSynthesis))return void setTimeout(fin,delay+250);
   setTimeout(()=>{if(tok!==sayTok)return;try{
     if(NTTS){NTTS.speak({text:txt,lang:'he-IL',rate:1,pitch:1,volume:1}).then(fin,fin);setTimeout(fin,Math.max(4000,txt.length*200))}
     else{const u=new SpeechSynthesisUtterance(txt);u.lang='he-IL';u.rate=1.05;u.onend=u.onerror=fin;speechSynthesis.cancel();speechSynthesis.speak(u);setTimeout(fin,2500+txt.length*120)}}catch(e){fin()}},delay)}
-const MAXQUIET=8;
+/* ממתין בשקט כמה שצריך; רק אחרי 10 דקות בלי שום דיבור המיקרופון נסגר */
+const MAXIDLE=600000;let calm=false;
+/* הד של הקול של המשחק עצמו, או כן/לא סתמי: לא שאלה */
+const echo=t=>/^(?:כנ|לא|אה|אמ|המ|נו|אוקי|טוב)$/.test(t)||t===lastSaid||(t.includes(' ')&&lastSaid.includes(t));
 /* שנייה של שקט אחרי שנשמעו מילים: השאלה נשלחת לבד, בלי לחכות למנוע ובלי ללחוץ */
 const QUIET=1000,QUIETPART=2500,PARTIAL=new RegExp('^(?:(?:'+G.norm('האם,היא,הוא,זה,זאת,זו,אז,אולי,יש,לה,לו,אין,לא,חיה,חי,יותר,עושה,אומרת,אפשר,של,עם,את,תן,לי').split(' ').join('|')+')(?: |$))+$');
 function clear1(t){const r=G.ask(T(),t);return r.type==='answer'||r.type==='kin'||(r.type==='guess'&&r.correct)}
 function listen(){if(voiceDead||listening||busy||!g||g.over||scr!=='s-game'||$('m-quit').classList.contains('on'))return;
   clearTimeout(lt);const me=rec=new SR();let got=false,heard='',tm=0;
-  const send=alts=>{if(got||rec!==me)return;got=true;clearTimeout(tm);empties=0;$('q').value='';submit(alts,true)};
+  const send=alts=>{if(got||rec!==me)return;got=true;clearTimeout(tm);$('q').value='';submit(alts,true)};
   const arm=(ms,f)=>{clearTimeout(tm);tm=setTimeout(f,ms)};
   const quiet=()=>{if(got||rec!==me||!heard)return;if(clear1(heard))return send([heard]);try{me.stop()}catch(e){}arm(600,()=>send([heard]))};
-  try{me.lang='he-IL';me.interimResults=true;me.maxAlternatives=6;
+  try{me.quiet=calm;me.lang='he-IL';me.interimResults=true;me.maxAlternatives=6;
     me.onresult=e=>{if(rec!==me||got)return;const r=e.results[e.results.length-1],t=r[0].transcript.trim();
       if(r.isFinal){const a=Array.from(r).map(x=>x.transcript).filter(x=>x&&x.trim());if(a.length)send(a);return}
       if(!t||t===heard)return;heard=t;$('q').value=t;arm(PARTIAL.test(G.norm(t))?QUIETPART:QUIET,quiet)};
@@ -320,11 +322,11 @@ function listen(){if(voiceDead||listening||busy||!g||g.over||scr!=='s-game'||$('
       if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error)){loop=false;if(!NAT)voiceDead=true;say(NAT?'צריך לאשר למשחק להשתמש במיקרופון. לחצו שוב על המיקרופון ואשרו.':'הדיבור לא זמין כאן. אפשר לשחק בכתיבה, או באפליקציה המותקנת.')}
       else if(e.error==='network'){loop=false;say('זיהוי הדיבור צריך אינטרנט. בדקו את החיבור ולחצו על המיקרופון.')}};
     me.onend=()=>{if(rec!==me)return;listening=false;if(!got&&heard&&!busy){micUI();return send([heard])}clearTimeout(tm);
-      if(loop&&!busy&&g&&!g.over){if(++empties<MAXQUIET)lt=setTimeout(listen,350);else{loop=false;say('הפסקתי להקשיב. לחצו על המיקרופון כדי להמשיך')}}micUI()};
+      if(loop&&!busy&&g&&!g.over){calm=true;if(Date.now()-idleFrom<MAXIDLE)lt=setTimeout(listen,300);else{stopListen(true);say('הפסקתי להקשיב. לחצו על המיקרופון כדי להמשיך')}}micUI()};
     listening=true;micUI();me.start()}catch(e){listening=false;micUI()}}
-function stopListen(off){if(off)loop=false;clearTimeout(lt);const r=rec;rec=null;try{r&&r.abort()}catch(e){}listening=false;micUI()}
+function stopListen(off){if(off)loop=false;clearTimeout(lt);const r=rec;rec=null;try{r&&r.abort();if(KS)KS.cancel().catch(()=>{})}catch(e){}listening=false;micUI()}
 function micUI(){$('mic').classList.toggle('on',listening);$('mic').style.transform='';$('q').placeholder=listening?'מקשיב… שאלו בקול':'שאלה או ניחוש…';$('mic').style.display=voiceDead?'none':''}
-$('mic').onclick=()=>{audio();if(listening||loop){stopListen(true)}else{hush();loop=true;empties=0;listen()}};
+$('mic').onclick=()=>{audio();if(listening||loop){stopListen(true)}else{hush();loop=true;calm=false;idleFrom=Date.now();listen()}};
 
 /* ---------- מוח מורחב (Claude) ---------- */
 let sampleP=null,sampleFn=null;
@@ -383,7 +385,7 @@ $('go').onclick=()=>{audio();const pool=G.pool(S.level).filter(a=>!ST.recent.inc
 const T=()=>G.BY[g.id];
 function startGame(){$('gtitle').textContent='חיות · '+LV[S.level-1][0];$('log').innerHTML='';$('log').append(emptyEl);emptyEl.style.display='';
   orb('?');say('חשבתי על חיה. <b>מי אני?</b>');counters();show('s-game');micUI();busy=false;
-  if(S.mode==='voice'&&!voiceDead){loop=true;empties=0;speak('חשבתי על חיה. מי אני?',()=>{if(loop)listen()})}else setTimeout(()=>$('q').focus(),50)}
+  if(S.mode==='voice'&&!voiceDead){loop=true;calm=false;idleFrom=Date.now();speak('חשבתי על חיה. מי אני?',()=>{if(loop)listen()})}else setTimeout(()=>$('q').focus(),50)}
 const emptyEl=$('empty');
 function counters(b){$('cq').firstChild.textContent=g.q;$('cg').firstChild.textContent=g.gu;$('cq').classList.toggle('low',g.q<=3);$('cg').classList.toggle('low',g.gu<=1);
   if(b){const el=$(b);el.classList.remove('bump');void el.offsetWidth;el.classList.add('bump')}
@@ -393,7 +395,9 @@ function say(html){$('msg').innerHTML=html}
 function addRow(cls,q,a,note){emptyEl.style.display='none';const r=document.createElement('div');r.className='row '+cls;
   const p=document.createElement('p');p.textContent=q;r.append(p);if(note){const s=document.createElement('small');s.textContent=note;r.append(s)}
   if(a){const e=document.createElement('em');e.textContent=a;r.append(e)}$('log').prepend(r);g.hist.push([cls,q,a,note||''])}
-function after(txt){busy=false;if(g.over)return;speak(txt,()=>{if(loop)listen()},450)}
+/* נשמע משהו שאינו שאלה: בלי קול ובלי צליל, ממשיכים להמתין */
+function ignore(){busy=false;calm=true;clearTimeout(lt);if(loop)lt=setTimeout(listen,250)}
+function after(txt){busy=false;calm=false;idleFrom=Date.now();if(g.over)return;speak(txt,()=>{if(loop)lt=setTimeout(listen,250)},450)}
 
 const HINTASK=/^(?:(?:אני )?(?:רוצה|צריכ|צריכה|מבקש|מבקשת|אפשר|תנ|תני|תנו)(?: לי)? )?(?:לקבל )?(?:עוד )?רמז(?: בבקשה)?(?: (.*))?$/;
 /* בוחר את הפירוש הטוב ביותר מתוך מה שהמיקרופון שמע */
@@ -401,13 +405,13 @@ function pick(a,alts){const R=alts.map(x=>({x,r:G.ask(a,x)}));if(R[0].r.type!=='
   return R.find(o=>o.r.type==='guess'&&o.r.correct)||(R[0].r.type==='guess'?R[0]:R.find(o=>o.r.type==='answer'||o.r.type==='kin'))||null}
 async function submit(alts,spoken){if(busy||!g||g.over)return;alts=alts.map(s=>s.trim()).filter(Boolean);if(!alts.length)return;
   
-  const t0=G.norm(alts[0]);
+  const t0=G.norm(alts[0]);if(spoken&&(!t0||echo(t0))){stopListen();return ignore()}
   if($('m-hint').classList.contains('on')){stopListen();if(/שאל/.test(t0)&&!$('hq').disabled)return giveHint('q');if(/ניחוש/.test(t0)&&!$('hg').disabled)return giveHint('g');
-    if(/^(?:לא|ביטול|חזרה|בטל|עזוב)/.test(t0))return goBack();return speak('חמש שאלות או ניחוש?',()=>{if(loop)listen()})}
+    if(/^(?:לא|ביטול|חזרה|בטל|עזוב)/.test(t0))return goBack();if(spoken)return ignore();return speak('חמש שאלות או ניחוש?',()=>{if(loop)listen()})}
   const hm=HINTASK.exec(t0);if(hm){stopListen();const w=hm[1]||'';if(/ניחוש/.test(w)&&g.gu>1)return giveHint('g');if(/שאל/.test(w)&&g.q>=5)return giveHint('q');return openHint()}
   busy=true;stopListen();hush();const game=g,a=T();let text=alts[0],r=null;
   const p=pick(a,alts);if(p){r=p.r;text=p.x}
-  if(!r){orb('…','think');say('חושב…');r=await brain(a,text)||{type:'unknown'};if(g!==game||g.over||scr!=='s-game')return}
+  if(!r){if(!NAT){orb('…','think');say('חושב…')}r=await brain(a,text)||{type:'unknown'};if(g!==game||g.over||scr!=='s-game')return}
   if(r.type==='answer'){
     if(g.q<=0){orb('?');sHuh();say('<b>נגמרו השאלות.</b> עכשיו אפשר רק לנחש: כתבו את שם החיה');return after('נגמרו השאלות')}
     g.q--;g.used++;addRow(r.yes?'y':'n',text,r.yes?'כן':'לא');orb(r.yes?'כן':'לא',r.yes?'yes':'no');r.yes?sYes():sNo();counters('cq');
@@ -419,7 +423,8 @@ async function submit(alts,spoken){if(busy||!g||g.over)return;alts=alts.map(s=>s
     if(g.gu<=0)return end(false);say(`זה לא ${esc(r.name)}. נשארו <b>${g.gu}</b> ניחושים`);return after('לא')}
   if(r.type==='kin'){orb('כן','yes');sYes();if(g.q>0){g.q--;g.used++}addRow('y',text,'כן','סוג של');counters('cq');say(`כן, זה סוג של ${esc(r.name)} — אבל איזה בדיוק?`);return after('כן, אבל איזה בדיוק?')}
   if(r.type==='refuse'){orb('?');sHuh();say(esc(r.msg));return after('')}
-  orb('?');sHuh();say((spoken?'שמעתי: «'+esc(text)+'». ':'')+'לא הבנתי את השאלה. נסו לנסח אחרת, בשאלה של כן או לא');
+  if(spoken){say('שמעתי: «'+esc(text)+'». אם זו שאלה, נסו לנסח אחרת');if(t0.includes(' ')&&!miss.includes(text)){miss=miss.concat(text).slice(-80);LS.set('mi-ani-miss',miss)}return ignore()}
+  orb('?');sHuh();say('לא הבנתי את השאלה. נסו לנסח אחרת, בשאלה של כן או לא');
   if(!miss.includes(text)){miss=miss.concat(text).slice(-80);LS.set('mi-ani-miss',miss)}after('לא הבנתי')}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function sendTyped(){const v=$('q').value;if(!v.trim())return;$('q').value='';audio();submit([v])}

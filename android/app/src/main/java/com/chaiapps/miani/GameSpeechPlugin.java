@@ -2,8 +2,10 @@ package com.chaiapps.miani;
 
 import android.Manifest;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -40,6 +42,24 @@ public class GameSpeechPlugin extends Plugin {
     private final Handler main = new Handler(Looper.getMainLooper());
     private long lastRms = 0;
     private boolean googleBroken = false;
+    private boolean muted = false;
+
+    /** בזמן המתנה שקטה: בלי הצפצוף של מנוע הזיהוי בכל פתיחה מחדש. מוחזר ברגע שיש דיבור או שההקשבה נעצרת */
+    private void mute(boolean on) {
+        if (on == muted) return;
+        try {
+            AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+            if (on && am.isStreamMute(AudioManager.STREAM_MUSIC)) return; // המשתמש השתיק בעצמו – לא נוגעים
+            am.adjustStreamVolume(AudioManager.STREAM_MUSIC, on ? AudioManager.ADJUST_MUTE : AudioManager.ADJUST_UNMUTE, 0);
+            muted = on;
+        } catch (Exception e) { }
+    }
+
+    @Override
+    protected void handleOnPause() {
+        mute(false);
+        super.handleOnPause();
+    }
 
     @PluginMethod
     public void available(PluginCall call) {
@@ -78,9 +98,10 @@ public class GameSpeechPlugin extends Plugin {
             JSArray h = call.getArray("hints");
             if (h != null) for (int k = 0; k < h.length(); k++) hints.add(h.getString(k));
         } catch (Exception e) { }
+        final boolean quiet = Boolean.TRUE.equals(call.getBoolean("quiet", false));
         final int id = ++sid;
         final boolean wantGoogle = "google".equals(engine) && !googleBroken;
-        main.post(() -> begin(id, wantGoogle, lang, maxResults, silenceMs, hints));
+        main.post(() -> { mute(quiet); begin(id, wantGoogle, lang, maxResults, silenceMs, hints); });
         JSObject r = new JSObject();
         r.put("sid", id);
         call.resolve(r);
@@ -129,7 +150,7 @@ public class GameSpeechPlugin extends Plugin {
     public void cancel(PluginCall call) {
         final int id = sid;
         sid++;
-        main.post(() -> { destroy(); emitState(id, "stopped"); });
+        main.post(() -> { destroy(); mute(false); emitState(id, "stopped"); });
         call.resolve();
     }
 
@@ -204,6 +225,7 @@ public class GameSpeechPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
+        mute(false);
         main.post(this::destroy);
         super.handleOnDestroy();
     }
@@ -215,7 +237,7 @@ public class GameSpeechPlugin extends Plugin {
         Listener(int id) { this.id = id; }
 
         @Override public void onReadyForSpeech(Bundle params) { if (id == sid) emitState(id, "ready"); }
-        @Override public void onBeginningOfSpeech() { got = true; if (id == sid) emitState(id, "speech"); }
+        @Override public void onBeginningOfSpeech() { got = true; mute(false); if (id == sid) emitState(id, "speech"); }
         @Override public void onRmsChanged(float rmsdB) {
             long now = System.currentTimeMillis();
             if (id != sid || now - lastRms < 120) return;
