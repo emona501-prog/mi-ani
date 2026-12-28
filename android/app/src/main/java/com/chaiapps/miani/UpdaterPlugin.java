@@ -113,7 +113,7 @@ public class UpdaterPlugin extends Plugin {
             prefs(c).edit().putString("pending", "").putInt("tries", 0).commit();
             String cur = capPrefs(c).getString(WebView.CAP_SERVER_PATH, "");
             File[] fs = webRoot(c).listFiles();
-            if (fs != null) for (File f : fs) if (!f.getAbsolutePath().equals(cur)) WebBundle.delete(f);
+            if (fs != null) for (File f : fs) if (!f.getCanonicalPath().equals(cur)) WebBundle.delete(f);
         } catch (Exception e) { }
         call.resolve();
     }
