@@ -7,6 +7,7 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        UpdaterPlugin.guard(this);
         registerPlugin(GameSpeechPlugin.class);
         registerPlugin(UpdaterPlugin.class);
         super.onCreate(savedInstanceState);

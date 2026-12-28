@@ -2,6 +2,8 @@ package com.chaiapps.miani;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
@@ -13,12 +15,18 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.plugin.WebView;
 
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.security.PublicKey;
+import java.security.cert.CertificateFactory;
 
 /** עדכון מתוך האפליקציה: הורדה לתיקייה הפרטית של האפליקציה (עם התקדמות), פתיחת ההתקנה, ומחיקת קבצי עדכון ישנים */
 @CapacitorPlugin(name = "Updater")
@@ -62,6 +70,122 @@ public class UpdaterPlugin extends Plugin {
             } catch (Exception e) { call.reject("download failed: " + e.getMessage()); }
             finally { if (c != null) try { c.disconnect(); } catch (Exception e) { } }
         }).start();
+    }
+
+    // ---------- עדכון תוכן המשחק בתוך האפליקציה, בלי התקנה ----------
+    /** עולה באחד רק כשמשתנה הקוד של אנדרואיד עצמו. עדכון שדורש מספר גבוה יותר מגיע כקובץ התקנה */
+    static final int NATIVE = 2;
+    private static final String PREFS = "miani_web";
+
+    private static SharedPreferences prefs(Context c) { return c.getSharedPreferences(PREFS, Context.MODE_PRIVATE); }
+    private static SharedPreferences capPrefs(Context c) { return c.getSharedPreferences(WebView.WEBVIEW_PREFS_NAME, Context.MODE_PRIVATE); }
+    private static File webRoot(Context c) { File d = new File(c.getFilesDir(), "web"); if (!d.exists()) d.mkdirs(); return d; }
+
+    /** נקרא לפני פתיחת המשחק: אם עדכון נפתח פעם אחת ולא דיווח שהוא תקין, חוזרים לגרסה שהותקנה */
+    static void guard(Context c) {
+        try {
+            SharedPreferences p = prefs(c);
+            String pending = p.getString("pending", "");
+            if (pending.isEmpty()) return;
+            int tries = p.getInt("tries", 0);
+            if (tries >= 1) {
+                capPrefs(c).edit().putString(WebView.CAP_SERVER_PATH, "").commit();
+                p.edit().putString("pending", "").putString("bad", pending).putInt("tries", 0).commit();
+            } else {
+                p.edit().putInt("tries", tries + 1).commit();
+            }
+        } catch (Exception e) { }
+    }
+
+    @PluginMethod
+    public void info(PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("native", NATIVE);
+        r.put("bad", prefs(getContext()).getString("bad", ""));
+        call.resolve(r);
+    }
+
+    /** המשחק עלה תקין: מאשרים את הגרסה ומוחקים גרסאות תוכן ישנות */
+    @PluginMethod
+    public void ready(PluginCall call) {
+        try {
+            Context c = getContext();
+            prefs(c).edit().putString("pending", "").putInt("tries", 0).commit();
+            String cur = capPrefs(c).getString(WebView.CAP_SERVER_PATH, "");
+            File[] fs = webRoot(c).listFiles();
+            if (fs != null) for (File f : fs) if (!f.getAbsolutePath().equals(cur)) WebBundle.delete(f);
+        } catch (Exception e) { }
+        call.resolve();
+    }
+
+    /** מוריד חבילת תוכן, מאמת את החתימה, ומכין אותה. now=true טוען אותה מיד */
+    @PluginMethod
+    public void web(PluginCall call) {
+        final String url = call.getString("url", ""), sigUrl = call.getString("sig", "");
+        final String ver = call.getString("version", "").replaceAll("[^0-9.]", "");
+        if (url.isEmpty() || sigUrl.isEmpty() || ver.isEmpty()) { call.reject("missing"); return; }
+        new Thread(() -> {
+            File zip = new File(dir(), "web.zip"), sig = new File(dir(), "web.sig");
+            File out = new File(webRoot(getContext()), ver + "-" + System.currentTimeMillis());
+            try {
+                fetch(url, zip);
+                fetch(sigUrl, sig);
+                if (!WebBundle.verify(zip, WebBundle.bytes(sig), appKey())) throw new Exception("bad signature");
+                WebBundle.unzip(zip, out);
+                if (!new File(out, "index.html").exists()) throw new Exception("no index");
+                if (!ver.equals(new JSONObject(WebBundle.text(new File(out, "version.json"))).optString("version"))) throw new Exception("version mismatch");
+                JSObject r = new JSObject();
+                r.put("path", out.getAbsolutePath());
+                call.resolve(r);
+            } catch (Exception e) {
+                WebBundle.delete(out);
+                call.reject("web update failed: " + e.getMessage());
+            } finally { zip.delete(); sig.delete(); }
+        }).start();
+    }
+
+    @PluginMethod
+    public void apply(PluginCall call) {
+        try {
+            Context c = getContext();
+            final String path = new File(call.getString("path", "")).getCanonicalPath();
+            boolean now = Boolean.TRUE.equals(call.getBoolean("now", false));
+            if (!path.startsWith(webRoot(c).getCanonicalPath() + File.separator) || !new File(path, "index.html").exists()) { call.reject("bad path"); return; }
+            prefs(c).edit().putString("pending", call.getString("version", "?")).putInt("tries", now ? 1 : 0).commit();
+            capPrefs(c).edit().putString(WebView.CAP_SERVER_PATH, path).commit();
+            call.resolve();
+            if (now) getBridge().getActivity().runOnUiThread(() -> getBridge().setServerBasePath(path));
+        } catch (Exception e) { call.reject("apply failed: " + e.getMessage()); }
+    }
+
+    private void fetch(String url, File out) throws Exception {
+        URL u = new URL(url);
+        for (int hops = 0; ; hops++) {
+            HttpURLConnection c = (HttpURLConnection) u.openConnection();
+            try {
+                c.setInstanceFollowRedirects(false); c.setConnectTimeout(20000); c.setReadTimeout(30000);
+                int code = c.getResponseCode();
+                if (code >= 300 && code < 400 && hops < 6) { u = new URL(u, c.getHeaderField("Location")); continue; }
+                if (code != 200) throw new Exception("http " + code);
+                long done = 0;
+                try (InputStream in = c.getInputStream(); FileOutputStream fo = new FileOutputStream(out)) {
+                    byte[] b = new byte[65536]; int k;
+                    while ((k = in.read(b)) > 0) { done += k; if (done > WebBundle.MAX) throw new Exception("too big"); fo.write(b, 0, k); }
+                }
+                return;
+            } finally { c.disconnect(); }
+        }
+    }
+
+    /** המפתח הציבורי שבו נחתמה האפליקציה המותקנת */
+    @SuppressWarnings("deprecation")
+    private PublicKey appKey() throws Exception {
+        PackageManager pm = getContext().getPackageManager();
+        String n = getContext().getPackageName();
+        android.content.pm.Signature[] s = Build.VERSION.SDK_INT >= 28
+            ? pm.getPackageInfo(n, PackageManager.GET_SIGNING_CERTIFICATES).signingInfo.getApkContentsSigners()
+            : pm.getPackageInfo(n, PackageManager.GET_SIGNATURES).signatures;
+        return CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(s[0].toByteArray())).getPublicKey();
     }
 
     @PluginMethod

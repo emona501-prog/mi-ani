@@ -465,11 +465,57 @@
     return { type: 'unknown' };
   }
 
-  function hint(a, i) {
-    if (i === 0) return a.clue;
-    if (i === 1) return 'השם מתחיל באות ' + a.n[0];
-    if (i === 2) return 'בשם יש ' + a.n.replace(/[^\u05D0-\u05EA]/g, '').length + ' אותיות';
-    return 'השם הוא: ' + a.n.split('').map((c, k) => (k % 2 === 0 || c === ' ') ? c : '_').join(' ');
+  // ---------- רמזים לפי דרגה ----------
+  // [תכונה, הניסוח כשנכון, הניסוח כשלא נכון (ריק = לא רומזים על זה)]
+  const SAY = [
+    ['mammal', 'החיה הזו היא יונק', 'החיה הזו אינה יונק'], ['land', 'אפשר למצוא אותה ביבשה', 'היא לא חיה ביבשה'],
+    ['water', 'היא קשורה למים', 'היא לא חיה במים'], ['legs4', 'יש לה ארבע רגליים', 'אין לה ארבע רגליים'],
+    ['tail', 'יש לה זנב', 'אין לה זנב'], ['fly', 'היא יודעת לעוף', 'היא לא עפה'], ['swim', 'היא יודעת לשחות', ''],
+    ['egg', 'היא מטילה ביצים', 'היא לא מטילה ביצים'], ['fur', 'יש לה פרווה או שיער', 'אין לה פרווה'],
+    ['israel', 'אפשר לפגוש אותה בארץ', 'היא לא חיה בטבע בארץ'], ['zoo', 'רואים אותה בגן חיות או בפינת חי', ''],
+    ['kosher', 'היא כשרה', 'היא לא כשרה'], ['herb', 'היא ניזונה מצמחים', 'היא לא רק צמחונית'], ['predator', 'היא טורפת', 'היא לא טורפת'],
+    ['big', 'היא כבדה יותר מאדם מבוגר', ''], ['small', 'היא קטנה', 'היא לא קטנה'], ['tiny', 'היא קטנטנה', ''], ['giant', 'היא ענקית', ''],
+    ['fast', 'היא מהירה', ''], ['slow', 'היא איטית', ''], ['noct', 'היא פעילה בלילה', ''], ['herd', 'היא חיה בקבוצה', 'היא בדרך כלל לבד'],
+    ['tanach', 'היא מוזכרת בתנ״ך', ''], ['danger', 'היא יכולה להיות מסוכנת לאדם', 'היא לא מסוכנת לאדם'], ['farm', 'מגדלים אותה במשק', ''],
+    ['pet', 'יש אנשים שמגדלים אותה בבית', ''], ['climb', 'היא מטפסת', ''], ['jump', 'היא קופצת', ''], ['smart', 'היא נחשבת חכמה', ''],
+    ['sound', 'היא משמיעה קול מוכר', 'היא כמעט לא משמיעה קול'], ['rare', 'היא בסכנת הכחדה', ''], ['forest', 'היא חיה ביער', ''],
+    ['desert', 'היא חיה גם במדבר', ''], ['cold', 'היא חיה במקום קר מאוד', ''], ['af', 'היא חיה גם באפריקה', 'היא לא חיה באפריקה'],
+    ['bird', 'היא עוף', ''], ['insect', 'היא חרק', ''], ['reptile', 'היא זוחלת', ''], ['shell', 'יש לה שריון', ''], ['horn', 'יש לה קרניים', ''],
+    ['claw', 'יש לה טפרים', ''], ['hoof', 'יש לה פרסות', ''], ['scale', 'יש לה קשקשים', ''], ['stripe', 'יש לה פסים', ''], ['spot', 'יש לה כתמים', ''],
+    ['venom', 'יש לה ארס', ''], ['work', 'היא עוזרת לאדם', ''], ['eaten', 'אוכלים אותה', ''], ['colorful', 'היא צבעונית', ''],
+    ['c-white', 'יש בה לבן', ''], ['c-gray', 'היא אפורה', ''], ['c-green', 'היא ירוקה', ''], ['long', 'היא ארוכה', ''], ['tall', 'היא גבוהה', '']
+  ];
+  const FN = {}; F.forEach(f => { if (f[2]) FN[f[0]] = f[2]; });
+  const fact = (id, a) => !!FN[id](a);
+  // איזה חלק מהחיות שעוד אפשריות ישאר אחרי הרמז, וכמה חיות לפחות חייבות להישאר
+  const TARGET = { 1: [0.4, 0.3], 2: [0.55, 0.45, 0.4], 3: [0.8, 0.7, 0.65, 0.6, 0.55] }, KEEP = { 1: 3, 2: 5, 3: 8 };
+  const reply = (a, q) => { const r = ask(a, q); return r.type === 'answer' ? r.yes : r.type === 'kin' || (r.type === 'guess' && r.correct); };
+
+  /** level 1 קל, 2 בינוני, 3 קשה. used: מזהי רמזים שכבר ניתנו. asked: [שאלה, תשובה]. n: כמה רמזים כבר ניתנו בדרגה הזו
+      מחזיר {id, text}. הרמז תמיד מוסיף מידע שהשחקן עוד לא יודע, ובדרגה קשה הוא משאיר הרבה אפשרויות */
+  function hint(a, level, used, asked, n, all) {
+    let left = all.filter(x => used.every(id => !FN[id] || fact(id, x) === fact(id, a)));
+    asked.forEach(([q, yes]) => { left = left.filter(x => x === a || reply(x, q) === yes); });
+    const T = TARGET[level], letters = a.n.replace(/[^\u05D0-\u05EA]/g, '').length;
+    const word = [
+      { id: '#n', text: 'בשם שלה יש ' + letters + ' אותיות' },
+      { id: '#f', text: 'השם שלה מתחיל באות ' + a.n[0] },
+      { id: '#w', text: 'השם הוא: ' + a.n.split('').map((c, k) => (k % 2 === 0 || c === ' ') ? c : '_').join(' ') }
+    ].filter(h => used.indexOf(h.id) < 0);
+    if (n < T.length) {
+      const c = [];
+      SAY.forEach(([id, yes, no]) => {
+        if (used.indexOf(id) >= 0) return;
+        const v = fact(id, a), text = v ? yes : no; if (!text) return;
+        const m = left.filter(x => fact(id, x) === v).length;
+        if (m < left.length) c.push({ id, text, m, gap: Math.abs(m / left.length - T[n]) });
+      });
+      const min = Math.min(KEEP[level], left.length - 1), ok = c.filter(h => h.m >= min).sort((x, y) => x.gap - y.gap);
+      if (ok.length) return ok[Math.floor(Math.random() * Math.min(3, ok.length))];
+      if (level > 1 && word.length) return word[0];
+    }
+    if (level === 1 && used.indexOf('#c') < 0) return { id: '#c', text: a.clue };
+    return word[0] || { id: '#c', text: a.clue };
   }
 
   /** תקציר עובדות — נשלח לבינה כשהמנוע המקומי לא הבין את השאלה */
@@ -480,5 +526,5 @@
 
   function pool(level) { return ANIMALS.filter(a => a.lv <= level); }
 
-  G.Game = { ANIMALS, BY, ask, hint, facts, pool, norm, str };
+  G.Game = { fact, SAY, ANIMALS, BY, ask, hint, facts, pool, norm, str };
 })(typeof window !== 'undefined' ? window : globalThis);

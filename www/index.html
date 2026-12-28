@@ -159,7 +159,8 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 
 <section class="scr" id="s-setup">
   <div class="top"><button class="ic back" aria-label="חזרה"></button><h2>בעלי חיים</h2></div>
-  <div class="grp"><h3>רמת קושי</h3><div class="seg" id="lv"></div></div>
+  <div class="grp"><h3>רמת קושי לפי גיל</h3><div class="seg" id="lv"></div>
+    <div class="note" id="lnote"></div></div>
   <div class="grp"><h3>איך משחקים?</h3><div class="seg" id="md">
     <button data-v="type">בכתיבה<small>מקלידים שאלה</small></button>
     <button data-v="voice">בדיבור<small>שואלים בקול</small></button></div>
@@ -213,7 +214,9 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 </div></div>
 
 <div class="modal" id="m-hint"><div class="sheet">
-  <h3>רוצים רמז?</h3><p>רמז עולה 5 שאלות או ניחוש אחד. במה לשלם?</p>
+  <h3>איזה רמז?</h3>
+  <div class="seg" id="hl"><button data-v="1">קל<small>עוזר הרבה</small></button><button data-v="2">בינוני<small>מכוון</small></button><button data-v="3">קשה<small>רק כיוון כללי</small></button></div>
+  <p style="margin:14px 0 10px">רמז עולה 5 שאלות או ניחוש אחד. במה לשלם?</p>
   <div class="two"><button class="btn" id="hq">5 שאלות</button><button class="btn" id="hg">ניחוש אחד</button><button class="btn sec" data-close>חזרה למשחק</button></div>
 </div></div>
 
@@ -228,10 +231,10 @@ h1{font-size:44px;line-height:1.05;margin:8px 0 4px;font-weight:900}
 {
 const $=id=>document.getElementById(id), G=window.Game;
 const LS={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
-const S=Object.assign({q:20,g:3,level:1,mode:'type',sound:true,speak:true,brain:true},LS.get('mi-ani-set',{}));
+const S=Object.assign({q:20,g:3,level:1,mode:'type',hint:0,sound:true,speak:true,brain:true},LS.get('mi-ani-set',{}));
 const ST=Object.assign({games:0,wins:0,recent:[]},LS.get('mi-ani-stat',{}));
 let miss=LS.get('mi-ani-miss',[]);
-const LV=[['קל','מוכרות לכל ילד'],['בינוני','למי שמכיר יותר'],['קשה','כל המאגר']];
+const LV=[['קל','עד גיל 7'],['בינוני','גיל 8 עד 12'],['קשה','גיל 13 ומעלה']],HL=['קל','בינוני','קשה'];
 const BACK='<svg viewBox="0 0 24 24"><path d="M4 12h15M13 6l6 6-6 6"/></svg>';
 document.querySelectorAll('.back').forEach(b=>b.innerHTML=BACK);
 
@@ -351,12 +354,13 @@ $('play').onclick=()=>{audio();click();show('s-cat')};
 $('c-count').textContent=G.ANIMALS.length+' חיות מהיבשה, מהים ומהאוויר';
 $('c-animals').onclick=()=>{click();setupUI();show('s-setup')};
 function setupUI(){
-  $('lv').innerHTML=LV.map((l,i)=>`<button data-v="${i+1}" class="${S.level===i+1?'on':''}">${l[0]}<small>${G.pool(i+1).length} חיות</small></button>`).join('');
+  $('lv').innerHTML=LV.map((l,i)=>`<button data-v="${i+1}" class="${S.level===i+1?'on':''}">${l[0]}<small>${l[1]}</small></button>`).join('');
+  $('lnote').textContent=`${G.pool(S.level).length} חיות, והרמזים בדרגה ${['קלה','בינונית','קשה'][S.level-1]}`;
   if(voiceDead&&S.mode==='voice')S.mode='type';
   document.querySelectorAll('#md button').forEach(b=>b.classList.toggle('on',b.dataset.v===S.mode));
   $('vnote').textContent=voiceDead?'משחק בדיבור זמין באפליקציה המותקנת.':S.mode==='voice'?'המיקרופון נפתח לבד אחרי כל תשובה.':'';
   $('rules').textContent=`${S.q} שאלות ו־${S.g} ניחושים. המערכת עונה רק כן או לא. רמז עולה 5 שאלות או ניחוש אחד.`}
-$('lv').onclick=e=>{const b=e.target.closest('button');if(!b)return;click();S.level=+b.dataset.v;LS.set('mi-ani-set',S);setupUI()};
+$('lv').onclick=e=>{const b=e.target.closest('button');if(!b)return;click();S.level=+b.dataset.v;S.hint=0;LS.set('mi-ani-set',S);setupUI()};
 $('md').onclick=e=>{const b=e.target.closest('button');if(!b)return;click();if(b.dataset.v==='voice'&&voiceDead){setupUI();return}S.mode=b.dataset.v;LS.set('mi-ani-set',S);setupUI()};
 
 /* ---------- הגדרות ---------- */
@@ -406,9 +410,10 @@ function pick(a,alts){const R=alts.map(x=>({x,r:G.ask(a,x)}));if(R[0].r.type!=='
 async function submit(alts,spoken){if(busy||!g||g.over)return;alts=alts.map(s=>s.trim()).filter(Boolean);if(!alts.length)return;
   
   const t0=G.norm(alts[0]);if(spoken&&(!t0||echo(t0))){stopListen();return ignore()}
-  if($('m-hint').classList.contains('on')){stopListen();if(/שאל/.test(t0)&&!$('hq').disabled)return giveHint('q');if(/ניחוש/.test(t0)&&!$('hg').disabled)return giveHint('g');
-    if(/^(?:לא|ביטול|חזרה|בטל|עזוב)/.test(t0))return goBack();if(spoken)return ignore();return speak('חמש שאלות או ניחוש?',()=>{if(loop)listen()})}
-  const hm=HINTASK.exec(t0);if(hm){stopListen();const w=hm[1]||'';if(/ניחוש/.test(w)&&g.gu>1)return giveHint('g');if(/שאל/.test(w)&&g.q>=5)return giveHint('q');return openHint()}
+  const hs=/(?:^| )(קל|בינוני|קשה)(?:ה|ימ)?(?= |$)/.exec(t0),setHs=()=>{if(hs){S.hint=HL.indexOf(hs[1])+1;hlUI()}};
+  if($('m-hint').classList.contains('on')){stopListen();setHs();if(/שאל/.test(t0)&&!$('hq').disabled)return giveHint('q');if(/ניחוש/.test(t0)&&!$('hg').disabled)return giveHint('g');
+    if(/^(?:לא|ביטול|חזרה|בטל|עזוב)/.test(t0))return goBack();if(spoken&&!hs)return ignore();return speak('חמש שאלות או ניחוש?',()=>{if(loop)listen()})}
+  const hm=HINTASK.exec(t0);if(hm){stopListen();setHs();const w=hm[1]||'';if(/ניחוש/.test(w)&&g.gu>1)return giveHint('g');if(/שאל/.test(w)&&g.q>=5)return giveHint('q');return openHint()}
   busy=true;stopListen();hush();const game=g,a=T();let text=alts[0],r=null;
   const p=pick(a,alts);if(p){r=p.r;text=p.x}
   if(!r){if(!NAT){orb('…','think');say('חושב…')}r=await brain(a,text)||{type:'unknown'};if(g!==game||g.over||scr!=='s-game')return}
@@ -431,13 +436,16 @@ function sendTyped(){const v=$('q').value;if(!v.trim())return;$('q').value='';au
 $('send').onclick=sendTyped;$('q').addEventListener('input',()=>{if(listening||loop)stopListen(true)});$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendTyped()}});
 
 /* רמז */
-function openHint(){$('hq').disabled=g.q<5;$('hg').disabled=g.gu<=1;
+const hintLv=()=>S.hint||S.level;
+function hlUI(){document.querySelectorAll('#hl button').forEach(b=>b.classList.toggle('on',+b.dataset.v===hintLv()))}
+$('hl').onclick=e=>{const b=e.target.closest('button');if(!b)return;click();S.hint=+b.dataset.v;LS.set('mi-ani-set',S);hlUI()};
+function openHint(){hlUI();$('hq').disabled=g.q<5;$('hg').disabled=g.gu<=1;
   if(g.q<5&&g.gu<=1){say('לא נשאר במה לשלם על רמז');return after('לא נשאר במה לשלם על רמז')}
   modal('m-hint',true);speak('חמש שאלות או ניחוש?',()=>{if(loop)listen()})}
 function closeHint(){stopListen();hush();if(loop)setTimeout(listen,200)}
 $('hintb').onclick=()=>{if(!g||g.over||busy)return;audio();click();stopListen();openHint()};
 function giveHint(pay){modal('m-hint',false);stopListen();hush();if(pay==='q'){g.q-=5;counters('cq')}else{g.gu--;counters('cg')}
-  const h=G.hint(T(),g.hints++);sHint();orb('!');addRow('h','רמז: '+h,'');say('<b>רמז:</b> '+esc(h));if(g.q===0)say('<b>רמז:</b> '+esc(h)+' · נגמרו השאלות, עכשיו מנחשים');after('רמז. '+h)}
+  const L=hintLv(),n=g.hl=g.hl||{},ids=g.hid=g.hid||[],r=G.hint(T(),L,ids,g.hist.filter(x=>x[0]==='y'||x[0]==='n').map(x=>[x[1],x[0]==='y']),n[L]||0,G.pool(S.level)),h=r.text;g.hints++;n[L]=(n[L]||0)+1;ids.push(r.id);sHint();orb('!');addRow('h','רמז: '+h,'');say('<b>רמז:</b> '+esc(h));if(g.q===0)say('<b>רמז:</b> '+esc(h)+' · נגמרו השאלות, עכשיו מנחשים');after('רמז. '+h)}
 $('hq').onclick=()=>giveHint('q');$('hg').onclick=()=>giveHint('g');
 
 /* סיום */
@@ -457,16 +465,23 @@ function confetti(){const c=$('fx'),x=c.getContext('2d'),W=c.width=c.clientWidth
 const REL='https://api.github.com/repos/emona501-prog/mi-ani/releases/latest';
 const newer=(a,b)=>{const x=a.split('.').map(Number),y=b.split('.').map(Number);for(let i=0;i<3;i++)if((x[i]||0)!==(y[i]||0))return(x[i]||0)>(y[i]||0);return false};
 let updBusy=false,updPath='';
+/* תוכן המשחק מתעדכן לבד בתוך האפליקציה. קובץ התקנה נדרש רק כשמשתנה הקוד של אנדרואיד עצמו */
 async function update(manual){const st=t=>{$('ver').textContent=t};if(updBusy)return;updBusy=true;
-  try{if(!updPath){const r=await fetch(REL,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json(),v=String(j.tag_name||'').replace(/^v/,''),f=(j.assets||[]).find(x=>/\.apk$/i.test(x.name));
-      if(!v||!f||!newer(v,APP_VER)){st('גרסה '+APP_VER+(manual?' — הכי חדשה':''));return}
+  try{if(!updPath){const r=await fetch(REL,{cache:'no-store'});if(!r.ok)throw 0;const j=await r.json(),v=String(j.tag_name||'').replace(/^v/,''),as=j.assets||[];
+      if(!v||!newer(v,APP_VER)){st('גרסה '+APP_VER+(manual?' — הכי חדשה':''));return}
+      const inf=await UPD.info(),web=as.find(x=>/^web-n\d+\.zip$/.test(x.name)),sig=web&&as.find(x=>x.name===web.name+'.sig');
+      if(web&&sig&&+/\d+/.exec(web.name)[0]<=inf.native&&inf.bad!==v){st('מעדכן לגרסה '+v+'…');
+        const {path}=await UPD.web({url:web.browser_download_url,sig:sig.browser_download_url,version:v}),now=scr==='s-home';
+        await UPD.apply({path,version:v,now});if(!now)st('גרסה '+v+' תיכנס בפתיחה הבאה');return}
+      const f=as.find(x=>/\.apk$/i.test(x.name));if(!f)return;
       st('מוריד גרסה '+v+'…');const L=await UPD.addListener('progress',p=>{if(p.pct>=0)st('מוריד גרסה '+v+'… '+p.pct+'%')});
       try{updPath=(await UPD.download({url:f.browser_download_url,version:v})).path}finally{L.remove()}st('גרסה '+v+' מוכנה להתקנה')}
     $('upd').textContent='התקנת העדכון';
     if(manual||scr==='s-home'){const i=await UPD.install({path:updPath});if(i&&i.needPermission)st('אשרו התקנה מהמקור הזה, חזרו ולחצו «התקנת העדכון»')}
   }catch(e){if(manual)st('לא הצלחתי לעדכן. בדקו את החיבור לאינטרנט')}finally{updBusy=false}}
 if(NAT&&UPD){$('updrow').style.display='';$('ver').textContent='גרסה '+APP_VER;$('upd').onclick=()=>{click();update(true)};
-  UPD.cleanup().catch(()=>{}).then(()=>setTimeout(()=>update(false),1500))}
+  const was=LS.get('mi-ani-ver','');if(was&&was!==APP_VER)$('stat').textContent='המשחק עודכן לגרסה '+APP_VER;LS.set('mi-ani-ver',APP_VER);
+  (async()=>{try{await UPD.ready();await UPD.cleanup()}catch(e){}setTimeout(()=>update(false),1200)})()}
 
 /* שמירת מצב בין גרסאות של הדף */
 const hot=window.claude&&window.claude.hot;
