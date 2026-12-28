@@ -284,12 +284,13 @@ function bindN(){if(NBOUND)return;NBOUND=true;const on=(n,f)=>KS.addListener(n,e
   on('result',(c,ev)=>{const r=(ev.matches||[]).map(t=>({transcript:t}));if(!r.length)return;r.isFinal=!!ev.final;c.onresult&&c.onresult({results:[r]})});
   on('error',(c,ev)=>c.onerror&&c.onerror({error:NERR[ev.code]||'aborted'}));
   on('rms',(c,ev)=>{$('mic').style.transform='scale('+(1+Math.max(0,Math.min(1,((ev.db||0)+2)/12))*.25).toFixed(2)+')'});
-  on('state',(c,ev)=>{if(ev.state==='stopped')c._end()})}
+  on('state',(c,ev)=>{if(ev.state==='end')c.onspeechend&&c.onspeechend();if(ev.state==='stopped')c._end()})}
 class NativeSR{constructor(){this.sid=-2;this.ended=false}
   async start(){NCUR=this;bindN();try{const p=await KS.ensurePermission();if(NCUR!==this)return;
       if(!p||!p.granted){this.onerror&&this.onerror({error:'not-allowed'});return this._end()}
-      const r=await KS.start({language:this.lang,maxResults:this.maxAlternatives,silenceMs:1300,hints:HINTS,engine:'google'});this.sid=r&&r.sid;
+      const r=await KS.start({language:this.lang,maxResults:this.maxAlternatives,silenceMs:1000,hints:HINTS,engine:'google'});this.sid=r&&r.sid;
       if(NCUR!==this)KS.cancel().catch(()=>{})}catch(e){this.onerror&&this.onerror({error:'aborted'});this._end()}}
+  stop(){KS.stop().catch(()=>{})}
   abort(){const was=NCUR===this;this.ended=true;if(was){NCUR=null;KS.cancel().catch(()=>{})}}
   _end(){if(this.ended)return;this.ended=true;if(NCUR===this)NCUR=null;this.onend&&this.onend()}}
 const HINTS=G.ANIMALS.filter(a=>a.lv<3).map(a=>a.n).concat('רמז,ניחוש,שאלות,טורפת,כשרה,טהורה,יונק,זוחל,חרק,עוף,מסוכנת,כנפיים,זנב,פרווה,קשקשים,סנפירים,קרניים,ביצים,עושה מו,עושה הב הב,עושה מיאו'.split(','));
@@ -302,16 +303,23 @@ function speak(txt,cb,delay=0){const tok=++sayTok;let done=false;const fin=()=>{
     if(NTTS){NTTS.speak({text:txt,lang:'he-IL',rate:1,pitch:1,volume:1}).then(fin,fin);setTimeout(fin,Math.max(4000,txt.length*200))}
     else{const u=new SpeechSynthesisUtterance(txt);u.lang='he-IL';u.rate=1.05;u.onend=u.onerror=fin;speechSynthesis.cancel();speechSynthesis.speak(u);setTimeout(fin,2500+txt.length*120)}}catch(e){fin()}},delay)}
 const MAXQUIET=8;
+/* שנייה של שקט אחרי שנשמעו מילים: השאלה נשלחת לבד, בלי לחכות למנוע ובלי ללחוץ */
+const QUIET=1000,QUIETPART=2500,PARTIAL=new RegExp('^(?:(?:'+G.norm('האם,היא,הוא,זה,זאת,זו,אז,אולי,יש,לה,לו,אין,לא,חיה,חי,יותר,עושה,אומרת,אפשר,של,עם,את,תן,לי').split(' ').join('|')+')(?: |$))+$');
+function clear1(t){const r=G.ask(T(),t);return r.type==='answer'||r.type==='kin'||(r.type==='guess'&&r.correct)}
 function listen(){if(voiceDead||listening||busy||!g||g.over||scr!=='s-game'||$('m-quit').classList.contains('on'))return;
-  clearTimeout(lt);const me=rec=new SR();let got=false;
+  clearTimeout(lt);const me=rec=new SR();let got=false,heard='',tm=0;
+  const send=alts=>{if(got||rec!==me)return;got=true;clearTimeout(tm);empties=0;$('q').value='';submit(alts,true)};
+  const arm=(ms,f)=>{clearTimeout(tm);tm=setTimeout(f,ms)};
+  const quiet=()=>{if(got||rec!==me||!heard)return;if(clear1(heard))return send([heard]);try{me.stop()}catch(e){}arm(600,()=>send([heard]))};
   try{me.lang='he-IL';me.interimResults=true;me.maxAlternatives=6;
-    me.onresult=e=>{if(rec!==me||got)return;const r=e.results[e.results.length-1];$('q').value=r[0].transcript;
-      if(r.isFinal){got=true;empties=0;$('q').value='';submit(Array.from(r).map(x=>x.transcript).filter(Boolean),true)}};
+    me.onresult=e=>{if(rec!==me||got)return;const r=e.results[e.results.length-1],t=r[0].transcript.trim();
+      if(r.isFinal){const a=Array.from(r).map(x=>x.transcript).filter(x=>x&&x.trim());if(a.length)send(a);return}
+      if(!t||t===heard)return;heard=t;$('q').value=t;arm(PARTIAL.test(G.norm(t))?QUIETPART:QUIET,quiet)};
+    me.onspeechend=()=>{if(heard&&!got&&!PARTIAL.test(G.norm(heard)))arm(300,quiet)};
     me.onerror=e=>{if(rec!==me)return;
       if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error)){loop=false;if(!NAT)voiceDead=true;say(NAT?'צריך לאשר למשחק להשתמש במיקרופון. לחצו שוב על המיקרופון ואשרו.':'הדיבור לא זמין כאן. אפשר לשחק בכתיבה, או באפליקציה המותקנת.')}
       else if(e.error==='network'){loop=false;say('זיהוי הדיבור צריך אינטרנט. בדקו את החיבור ולחצו על המיקרופון.')}};
-    me.onend=()=>{if(rec!==me)return;listening=false;const part=$('q').value.trim();
-      if(!got&&part&&loop&&!busy){got=true;empties=0;$('q').value='';micUI();return submit([part],true)}
+    me.onend=()=>{if(rec!==me)return;listening=false;if(!got&&heard&&!busy){micUI();return send([heard])}clearTimeout(tm);
       if(loop&&!busy&&g&&!g.over){if(++empties<MAXQUIET)lt=setTimeout(listen,350);else{loop=false;say('הפסקתי להקשיב. לחצו על המיקרופון כדי להמשיך')}}micUI()};
     listening=true;micUI();me.start()}catch(e){listening=false;micUI()}}
 function stopListen(off){if(off)loop=false;clearTimeout(lt);const r=rec;rec=null;try{r&&r.abort()}catch(e){}listening=false;micUI()}
@@ -415,7 +423,7 @@ async function submit(alts,spoken){if(busy||!g||g.over)return;alts=alts.map(s=>s
   if(!miss.includes(text)){miss=miss.concat(text).slice(-80);LS.set('mi-ani-miss',miss)}after('לא הבנתי')}
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function sendTyped(){const v=$('q').value;if(!v.trim())return;$('q').value='';audio();submit([v])}
-$('send').onclick=sendTyped;$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendTyped()}});
+$('send').onclick=sendTyped;$('q').addEventListener('input',()=>{if(listening||loop)stopListen(true)});$('q').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendTyped()}});
 
 /* רמז */
 function openHint(){$('hq').disabled=g.q<5;$('hg').disabled=g.gu<=1;
